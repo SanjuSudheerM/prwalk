@@ -1,0 +1,260 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PRwalk: walk the change before you review it</title>
+<meta name="description" content="Turn a GitHub, GitLab or Bitbucket pull request into maps of what changed, flow by flow, with the code behind every statement.">
+<meta name="theme-color" content="#ffffff">
+<link rel="icon" type="image/svg+xml" href="prwalk-icon.svg">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400..800&display=swap">
+<style>
+:root {
+  --black: #000; --blue: #003bee; --white: #fff; --grey: #555; --pale: #f3f3f3; --line: #d4d4d4;
+  --mono: "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
+  color-scheme: light;
+}
+*, *::before, *::after { box-sizing: border-box; }
+html { scroll-behavior: smooth; -webkit-text-size-adjust: 100%; }
+body { margin: 0; font: 400 1rem/1.65 var(--mono); font-variant-ligatures: none; color: var(--black); background: #fff; }
+h1, h2, h3, p, ol, ul, pre { margin: 0; padding: 0; }
+h1, h2, h3 { text-wrap: balance; }
+h2 { font-size: clamp(1.5rem, 3.4vw, 2.3rem); font-weight: 800; line-height: 1.2; letter-spacing: -.04em; }
+h3 { font-size: 1.15rem; font-weight: 700; line-height: 1.3; }
+a { color: inherit; text-underline-offset: .2em; }
+code, pre { font-family: var(--mono); font-size: .95em; }
+pre code { font-size: 1em; }
+img, svg { display: block; max-width: 100%; }
+button { font: inherit; color: inherit; cursor: pointer; }
+:focus-visible { outline: 3px solid var(--black); outline-offset: 3px; }
+.wrap { width: min(100% - 2.5rem, 75rem); margin-inline: auto; }
+
+.diagram { padding-bottom: 1rem; }
+.top { display: flex; align-items: center; justify-content: space-between; padding-block: 1.25rem; }
+.logo { display: flex; align-items: center; gap: .35rem; margin-left: -.2rem; font-size: 1.75rem; font-weight: 800; line-height: 1; letter-spacing: -.01em; }
+.logo img { width: 2.75rem; height: 2.75rem; }
+.top nav { display: flex; gap: 1.5rem; font-weight: 600; }
+.pitch { padding-block: clamp(2rem, 5vw, 4rem) 2rem; display: grid; gap: 1.5rem 4rem; }
+h1 { font-size: clamp(2.1rem, 5.6vw, 4.4rem); font-weight: 800; line-height: 1.08; letter-spacing: -.06em; }
+.pitch p { max-width: 34rem; font-size: 1.1rem; line-height: 1.6; }
+.pitch .cmd { margin-top: 1.5rem; }
+.pitch .note { margin-top: .75rem; font-size: .9rem; color: var(--grey); }
+
+/* The route. Stations carry their own positions: --x/--y across, --mx/--my for the narrow, vertical map. */
+.map { position: relative; aspect-ratio: 1200 / 420; }
+.map svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.map path { fill: none; stroke: var(--blue); stroke-width: 12; stroke-linejoin: round; stroke-linecap: round; }
+.map .old { stroke: #8fa8f7; stroke-width: 7; stroke-dasharray: .1 17; }
+.map .tall { display: none; }
+.map ol { list-style: none; }
+.stop { position: absolute; left: calc(var(--x) / 12 * 1%); top: calc(var(--y) / 4.2 * 1%); width: 12rem; margin: -1.25rem 0 0 -6rem; padding: 0; border: 0; border-radius: .5rem; background: none; line-height: 1.25; text-align: center; }
+.stop i { display: grid; place-items: center; width: 2.5rem; height: 2.5rem; margin: 0 auto .3rem; }
+.stop i::before { content: ""; width: 1.5rem; height: 1.5rem; border-radius: 50%; background: var(--white); border: 4px solid var(--blue); }
+.stop.changed i::before { width: 2.2rem; height: 2.2rem; border-width: 9px; }
+.stop.new i::before { content: "+"; width: 2.2rem; height: 2.2rem; background: var(--blue); color: var(--white); font: 800 1.6rem/1.75rem var(--mono); text-align: center; }
+.stop b { display: block; font-size: .95rem; font-weight: 700; letter-spacing: -.03em; }
+.stop span { display: block; margin-top: .3rem; font-size: .8rem; color: var(--grey); }
+.stop:hover b { text-decoration: underline; text-underline-offset: .2em; }
+.stop[aria-pressed=true] i::before { box-shadow: 0 0 0 4px var(--white), 0 0 0 7px var(--blue); }
+.stop[aria-pressed=true] b { text-decoration: underline; text-decoration-color: var(--blue); text-decoration-thickness: 3px; text-underline-offset: .25em; }
+.quote { margin-top: 1.5rem; display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); border: 1px solid var(--line); border-radius: .75rem; overflow: hidden; }
+.quote > div { padding: 1.4rem 1.6rem; min-width: 0; }
+.quote > div + div { background: var(--pale); }
+.quote p { min-height: 3.2em; margin-top: .25rem; color: var(--grey); }
+.quote small { font: 400 .95rem var(--mono); color: var(--grey); }
+.quote pre { margin-top: .5rem; overflow-x: auto; font-size: 1rem; line-height: 1.7; }
+.key { margin-top: 1rem; font-size: .9rem; color: var(--grey); }
+@media (prefers-reduced-motion: no-preference) {
+  .map .draw { stroke-dasharray: 1; animation: draw 1.5s .2s cubic-bezier(.6, 0, .2, 1) backwards; }
+  .map .late { animation-delay: 1s; animation-duration: .7s; }
+  @keyframes draw { from { stroke-dashoffset: 1; stroke-opacity: 0; } 1% { stroke-opacity: 1; } to { stroke-dashoffset: 0; } }
+}
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+
+details { margin-top: 3.5rem; border-top: 1px solid var(--line); padding-top: 1.5rem; }
+summary { cursor: pointer; font-weight: 700; }
+details p { max-width: 42rem; margin-top: .75rem; color: var(--grey); }
+
+.views { padding-block: clamp(4.5rem, 10vw, 8rem); display: grid; gap: clamp(4rem, 8vw, 6.5rem); }
+.views p { max-width: 38rem; margin-top: .75rem; color: var(--grey); }
+.views img { filter: grayscale(1); width: 100%; height: auto; border: 1px solid var(--line); border-radius: .75rem; }
+.lead img { margin-top: 2rem; }
+.pair { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 8fr); gap: 1.5rem 3.5rem; align-items: center; }
+.pair h2 { font-size: clamp(1.4rem, 2.4vw, 1.7rem); }
+
+.trust { border-block: 1px solid var(--line); padding-block: clamp(4.5rem, 9vw, 7rem); }
+.split { display: grid; grid-template-columns: 1fr 1fr; gap: 2.5rem 4rem; margin-top: 2.5rem; }
+.split ul { list-style: none; margin-top: 1rem; display: grid; gap: 1rem; }
+.split li { position: relative; padding-left: 2.4rem; max-width: 34rem; }
+.split li::before { content: "✓"; position: absolute; left: 0; top: .1rem; width: 1.5rem; height: 1.5rem; border-radius: 50%; background: var(--black); color: #fff; font: 700 .9rem/1.5rem var(--mono); text-align: center; }
+.split .yours li::before { content: "?"; background: var(--white); color: var(--black); box-shadow: inset 0 0 0 2px var(--black); line-height: 1.5rem; }
+.leaves { margin-top: 3rem; max-width: 46rem; }
+.leaves p { margin-top: .5rem; }
+
+.install { padding-block: clamp(4.5rem, 9vw, 7rem); }
+.install > p { max-width: 42rem; margin-top: .75rem; color: var(--grey); }
+.steps { counter-reset: s; list-style: none; margin-top: 2.5rem; display: grid; gap: 1.75rem; }
+.steps li { counter-increment: s; position: relative; padding-left: 4rem; min-width: 0; }
+.steps p { margin-top: .4rem; max-width: 42rem; color: var(--grey); }
+.steps li::before { content: counter(s); position: absolute; left: 0; top: -.2rem; width: 2.2rem; height: 2.2rem; border-radius: 50%; background: var(--black); color: #fff; font-weight: 700; line-height: 2.2rem; text-align: center; }
+.steps li:not(:last-child)::after { content: ""; position: absolute; left: .95rem; top: 2rem; bottom: -1.75rem; width: .3rem; background: var(--black); }
+.cmd { display: flex; align-items: stretch; margin-top: .6rem; background: var(--pale); border-radius: .5rem; overflow: hidden; }
+.cmd pre { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; padding: .85rem 1.1rem; }
+.cmd span { white-space: nowrap; }
+.cmd button { flex: none; width: 5.5rem; border: 0; background: none; color: var(--black); font-weight: 700; }
+.cmd button:hover { background: var(--line); }
+.cmd :focus-visible { outline-offset: -3px; }
+footer { border-top: 1px solid var(--line); padding-block: 2rem; color: var(--grey); }
+footer .wrap { display: flex; flex-wrap: wrap; gap: .5rem 2rem; justify-content: space-between; }
+
+@media (min-width: 62rem) { .pitch { grid-template-columns: 7fr 5fr; align-items: end; } }
+@media (max-width: 68rem) {
+  .map { aspect-ratio: auto; height: 38rem; }
+  .map .wide { display: none; }
+  .map .tall { display: block; width: 200px; max-width: none; height: 608px; }
+  .stop { left: calc(var(--mx) * 1px); top: calc(var(--my) * 1px); width: auto; margin: -1.25rem 0 0 -1.25rem; display: grid; grid-template-columns: 2.5rem auto; column-gap: .7rem; text-align: left; }
+  .stop i { grid-row: 1 / 3; margin: 0; }
+  .quote, .pair, .split { grid-template-columns: minmax(0, 1fr); }
+  .quote p { min-height: 0; }
+}
+@media (max-width: 30rem) { .top nav { gap: 1rem; font-size: .85rem; white-space: nowrap; } }
+</style>
+</head>
+<body>
+<header class="hero">
+  <div class="wrap">
+    <div class="top">
+      <div class="logo"><img src="prwalk-icon.svg" width="44" height="44" alt="">PRwalk</div>
+      <nav aria-label="Main"><a href="#install">Add the skill</a><a href="https://github.com/SanjuSudheerM/prwalk">GitHub</a></nav>
+    </div>
+    <div class="pitch">
+      <h1>Walk the change before you review it</h1>
+      <div>
+        <p>PRwalk turns a GitHub, GitLab or Bitbucket pull request into maps of what changed, flow by flow, with the code behind every statement.</p>
+        <div class="cmd"><pre><code>npx skills add SanjuSudheerM/prwalk <span>--skill</span> prwalk <span>--global</span> <span>--agent</span> <span>claude-code</span> codex</code></pre></div>
+        <p class="note">Add the skill, then ask your agent: “walk me through this PR”.</p>
+      </div>
+    </div>
+
+    <section class="diagram" aria-label="Example: how a checkout changed">
+      <div class="map">
+        <svg class="wide" viewBox="0 0 1200 420" aria-hidden="true">
+          <path class="old" d="M216 210 H565"/>
+          <path class="draw" pathLength="1" d="M90 210 H200 L330 80 H450 L580 210 H1110"/>
+          <path class="draw late" pathLength="1" d="M580 210 L700 330 H760"/>
+          <path class="draw late" pathLength="1" d="M760 210 H860 L980 330 H1110"/>
+        </svg>
+        <svg class="tall" viewBox="0 0 200 608" aria-hidden="true">
+          <path class="old" d="M28 96 V236"/>
+          <path class="draw" pathLength="1" d="M28 28 V80 L78 130 V200 L28 250 V560"/>
+          <path class="draw late" pathLength="1" d="M78 200 L128 250"/>
+          <path class="draw late" pathLength="1" d="M28 370 L88 430 V445"/>
+        </svg>
+        <ol>
+          <li><button type="button" class="stop" data-step="route" style="--x:90;--y:210;--mx:28;--my:28"><i></i><b>Checkout requested</b><span>Not changed</span></button></li>
+          <li><button type="button" class="stop new" data-step="check" style="--x:390;--y:80;--mx:78;--my:155"><i></i><b>Check the total</b><span>New</span></button></li>
+          <li><button type="button" class="stop new" data-step="refuse" style="--x:760;--y:330;--mx:128;--my:250"><i></i><b>Refuse the order</b><span>New, if zero or less</span></button></li>
+          <li><button type="button" class="stop changed" data-step="charge" style="--x:760;--y:210;--mx:28;--my:345"><i></i><b>Charge the card</b><span>Changed</span></button></li>
+          <li><button type="button" class="stop new" data-step="failed" style="--x:1110;--y:330;--mx:88;--my:445"><i></i><b>Save as failed</b><span>New, if gateway fails</span></button></li>
+          <li><button type="button" class="stop" data-step="save" style="--x:1110;--y:210;--mx:28;--my:560"><i></i><b>Save the order</b><span>Not changed</span></button></li>
+        </ol>
+      </div>
+      <div class="quote" aria-live="polite">
+        <div><h3 id="q-name">Check the total</h3><p id="q-text">An order with a total of zero or less is refused before the gateway is called.</p></div>
+        <div><small id="q-file">src/pay.ts:5</small><pre tabindex="0"><code id="q-code">if (order.total &lt;= 0) {</code></pre></div>
+      </div>
+      <p class="key">This pull request is made up. Select a step to see the code it rests on. The dotted line is the old route.</p>
+    </section>
+  </div>
+</header>
+
+<main>
+  <div class="wrap views">
+    <section class="lead">
+      <h2>Start with the whole application</h2>
+      <p>One map shows the main parts, which ones this pull request touches, and the route each changed flow takes through them.</p>
+      <img src="application-map.webp" width="2000" height="976" alt="Application map with two numbered flows running through four columns of parts. Payments is selected and its files are listed beside it.">
+    </section>
+    <section class="pair">
+      <div><h2>Compare before and after</h2><p>For each flow, read what it did and what it does now. The code it quotes sits right below.</p></div>
+      <img src="before-and-after.webp" width="2000" height="1324" loading="lazy" alt="Before and After statements side by side, above the diff of src/pay.ts.">
+    </section>
+    <section class="pair">
+      <div><h2>Know what is left to read</h2><p>Every changed region is listed. The ones PRwalk could not explain are marked “Needs reading”, so you can start there and tick them off.</p></div>
+      <img src="changes.webp" width="2000" height="942" loading="lazy" alt="Table of eight changes. One marked Needs reading is selected and its diff is shown beside it.">
+    </section>
+  </div>
+
+  <section class="trust">
+    <div class="wrap">
+      <h2>It explains. You decide.</h2>
+      <div class="split">
+        <div><h3>Checked by code</h3><ul>
+          <li>Each quote exists at the file and commit it names. If not, the statement is dropped.</li>
+          <li>Which named steps are new, changed or removed.</li>
+          <li>Every changed region is accounted for, including the ones the AI skipped.</li>
+        </ul></div>
+        <div class="yours"><h3>Yours to judge</h3><ul>
+          <li>Whether a statement reads the code correctly. A real quote can still be misread.</li>
+          <li>The order of the steps, which is the AI’s reading.</li>
+          <li>Whether to approve. PRwalk gives no verdict and posts nothing by itself.</li>
+        </ul></div>
+      </div>
+      <div class="leaves"><h3>Where your code goes</h3><p>PRwalk runs on your machine and never runs code from the pull request. The coding agent you choose reads that code, so it goes to the AI service that agent already uses. <a href="https://github.com/SanjuSudheerM/prwalk#safety">How each agent is held back</a></p></div>
+    </div>
+  </section>
+
+  <section class="install wrap" id="install">
+    <h2>Add it to your coding agent</h2>
+    <p>PRwalk is a skill for Claude Code and Codex. You need Node 22 or later, <code>git</code>, and a sign-in for GitHub, GitLab or Bitbucket. It reads TypeScript, JavaScript and Python.</p>
+    <ol class="steps">
+      <li><h3>Add the skill</h3><div class="cmd"><pre><code>npx skills add SanjuSudheerM/prwalk <span>--skill</span> prwalk <span>--global</span> <span>--agent</span> <span>claude-code</span> codex</code></pre></div><p>Name only the agents you use. Cursor support is experimental and not yet tested.</p></li>
+      <li><h3>Ask for a walkthrough</h3><div class="cmd"><pre><code>walk me through https://github.com/OWNER/REPO/pull/123</code></pre></div><p>The first time, your agent asks before it installs the <code>prwalk</code> command. After that, a new pull request takes about 3 minutes.</p></li>
+      <li><h3>Read it in the app</h3><p>Your agent opens the walkthrough in your browser, sums up each flow, and lists what you should read yourself.</p></li>
+    </ol>
+    <details>
+      <summary>Install the command yourself</summary>
+      <p>Use this to run <code>prwalk</code> from a terminal, without the skill.</p>
+      <div class="cmd"><pre><code>git clone https://github.com/SanjuSudheerM/prwalk.git ~/.local/share/prwalk</code></pre></div>
+      <div class="cmd"><pre><code>npm --prefix ~/.local/share/prwalk install</code></pre></div>
+      <div class="cmd"><pre><code>npm install -g ~/.local/share/prwalk</code></pre></div>
+      <div class="cmd"><pre><code>prwalk https://github.com/OWNER/REPO/pull/123</code></pre></div>
+    </details>
+  </section>
+</main>
+
+<footer><div class="wrap"><span>PRwalk is open source under AGPL-3.0.</span><a href="https://github.com/SanjuSudheerM/prwalk#try-the-example">Example walkthrough</a><a href="https://github.com/SanjuSudheerM/prwalk">Source on GitHub</a></div></footer>
+
+<script>
+// The steps and quotes are those of example/checkout-payments.json.
+const steps = {
+  route: ['Checkout requested', 'The checkout route calls charge.', 'src/routes.ts:4', 'app.post("/checkout", (req, res) => res.send(charge(req.body)));'],
+  check: ['Check the total', 'An order with a total of zero or less is refused before the gateway is called.', 'src/pay.ts:5', 'if (order.total <= 0) {'],
+  refuse: ['Refuse the order', 'An empty order raises “Nothing to charge”.', 'src/pay.ts:6', 'throw new Error("Nothing to charge");'],
+  charge: ['Charge the card', 'Before, every order was sent to the payment gateway, whatever its total.', 'src/pay.ts:5 (before)', 'const receipt = gateway.charge(order.total);'],
+  save: ['Save the order', 'The quoted code is the same before and after.', 'src/orders.ts:4', 'return db.insert("orders", { ...order, receipt });'],
+  failed: ['Save as failed payment', 'When the gateway fails, the order is saved as a failed payment and the error is raised again.', 'src/pay.ts:13', 'saveFailed(order, err);'],
+}
+const stops = document.querySelectorAll('.stop'), show = ['q-name', 'q-text', 'q-file', 'q-code'].map((id) => document.getElementById(id))
+for (const stop of stops) {
+  stop.setAttribute('aria-pressed', stop.dataset.step === 'check')
+  stop.onclick = () => {
+    for (const s of stops) s.setAttribute('aria-pressed', s === stop)
+    steps[stop.dataset.step].forEach((text, i) => { show[i].textContent = text })
+  }
+}
+for (const cmd of document.querySelectorAll('.cmd')) {
+  const button = document.createElement('button'), code = cmd.querySelector('code')
+  button.type = 'button'; button.textContent = 'Copy'; button.setAttribute('aria-live', 'polite')
+  button.onclick = async () => {
+    try { await navigator.clipboard.writeText(code.textContent); button.textContent = 'Copied' }
+    catch { getSelection().selectAllChildren(code); button.textContent = 'Selected' }
+    setTimeout(() => { button.textContent = 'Copy' }, 1600)
+  }
+  cmd.append(button)
+}
+</script>
+</body>
+</html>

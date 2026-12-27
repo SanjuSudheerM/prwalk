@@ -1,0 +1,6 @@
+node_modules/
+.mokata/
+*.walkthrough.html
+*.walkthrough.json
+*.app.html
+docs/

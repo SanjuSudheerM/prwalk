@@ -1,0 +1,15 @@
+{
+  "name": "prwalk",
+  "version": "0.1.0",
+  "description": "Turn a GitHub, GitLab or Bitbucket pull request into a flow-by-flow walkthrough you read locally.",
+  "type": "module",
+  "bin": { "prwalk": "bin/prwalk.js" },
+  "engines": { "node": ">=22.12" },
+  "scripts": {
+    "test": "node --test",
+    "prepare": "npm --prefix ui ci --global=false --include=dev && npm --prefix ui run build"
+  },
+  "dependencies": { "typescript": "6.0.3" },
+  "license": "AGPL-3.0-only",
+  "private": true
+}
